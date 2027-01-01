@@ -950,7 +950,7 @@ body.dark table.mini th{color:#b9c9dc}
     </div>
     <div class="muted" style="font-size:12.5px;font-weight:600;margin-bottom:6px">Your own AI key (optional)</div>
     <p class="muted" style="margin-bottom:8px;font-size:12px">Optional, and only your own key: nothing is bundled and there is no shared account. It is stored only on this device, it is used only when you ask the assistant something, and only that question plus a summary of your records is sent to that provider. Without a key, or with no internet, everything falls back to the built-in offline assistant. Works the same in the browser file and in the Android app.</p>
-    <p class="muted" style="margin-bottom:10px;font-size:12px">To get a free key: open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> (free Google account), sign in, press <b>Create API key</b>, copy it, paste it below, then press <b>Save AI settings</b> and <b>Test connection</b>. Google now issues two key formats: older keys start with <b>AIza</b> (about 39 characters) and keys created in 2026 start with <b>AQ.</b> (about 53 characters, tied to a service account). Both work here - paste whichever one you were given. Leave the Model box as it is unless Google tells you otherwise.</p>
+    <p class="muted" style="margin-bottom:10px;font-size:12px">To get a free key: open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> (free Google account), sign in, press <b>Create API key</b>, copy it, paste it below, then press <b>Save AI settings</b> and <b>Test connection</b>. Google now issues two key formats: older keys start with <b>AIza</b> (about 39 characters) and keys created in 2026 start with <b>AQ.</b> (about 53 characters, tied to a service account). Both work here - paste whichever one you were given. Leave the Model box as it is unless you want a different one: any model name your key can use works there, for example <b>gemini-3.5-flash-lite</b> (lighter and faster) or <b>gemini-3.8-flash</b>. If the default is busy, the app tries the lighter model on its own.</p>
     <div class="f-grid">
       <div class="f"><label>API key</label><input id="s-aikey" type="password" autocomplete="off" placeholder="Paste your own key"></div>
       <div class="f"><label>Model</label><input id="s-aimodel" placeholder="gemini-helium"></div>
@@ -2095,7 +2095,7 @@ function aiPost(url, bodyStr){
         clean();
         var secs = ((Date.now() - t0) / 1000).toFixed(1);
         if(raw && String(raw).indexOf('ERROR:') === 0){
-          reject(new Error(String(raw).slice(6) + ' after ' + secs + 's'));
+          reject(new Error(aiCleanErr(String(raw).slice(6)) + ' after ' + secs + 's'));
           return;
         }
         try{ resolve(JSON.parse(raw)); }
@@ -2183,15 +2183,34 @@ function aiAnswer(text){
   turns.push({role:'user', parts:[{text:text}]});
   var body = {systemInstruction:{parts:[{text:sys}]}, contents:turns,
               generationConfig:{temperature:0.25, maxOutputTokens:500}};
-  function once(){
-    return aiPost(url, JSON.stringify(body));
+  function callModel(m){
+    var u = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent?key=' + encodeURIComponent(key);
+    return aiPost(u, JSON.stringify(body));
   }
-  return once().catch(function(err){
+  function busy(msg){ return /busy|overload|high demand|capacity|UNAVAILABLE|503|429/i.test(msg); }
+  function transient(msg){ return busy(msg) || /internet|abort|connection|reset|timeout|25 seconds|bad reply|not responding|HTTP 5\d\d/i.test(msg); }
+  function attempt(m, tries){
+    return callModel(m).catch(function(err){
+      var msg = String((err && err.message) || '');
+      if(busy(msg) && tries > 0){
+        /* Google is at capacity: wait a few seconds and try the same model once more */
+        return new Promise(function(res){ setTimeout(res, 5000); }).then(function(){ return attempt(m, tries - 1); });
+      }
+      throw err;
+    });
+  }
+  var BACKUP_MODEL = 'gemini-3.5-flash-lite';
+  return attempt(model, 1).catch(function(err){
     var msg = String((err && err.message) || '');
-    var transient = /internet|abort|connection|reset|timeout|25 seconds|bad reply|not responding|HTTP 5\d\d/i.test(msg);
-    if(!transient) throw err;
-    /* one quiet retry on a fresh connection, then give up and let the app fall back */
-    return new Promise(function(res){ setTimeout(res, 500); }).then(once);
+    if(!busy(msg) && !/not found|404/i.test(msg)) throw err;
+    if(String(model).toLowerCase() === BACKUP_MODEL) throw err;
+    /* still busy (or that model is not on this key): one go on the lighter free model */
+    return attempt(BACKUP_MODEL, 0);
+  }).catch(function(err){
+    var msg = String((err && err.message) || '');
+    if(!transient(msg)) throw err;
+    /* a connection level failure: one quiet retry on a fresh connection */
+    return new Promise(function(res){ setTimeout(res, 500); }).then(function(){ return callModel(model); });
   })
     .then(function(j){
       var parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
@@ -2216,10 +2235,21 @@ function aiAnswer(text){
       return {text: out, command: cmd, actions: []};
     });
 }
+function aiCleanErr(txt){
+  /* the provider sends a JSON error body; the user gets one plain line instead */
+  var t = String(txt || '');
+  var m = /^HTTP\s+(\d{3})/i.exec(t);
+  if(m) return aiErrText(Number(m[1]));
+  var brace = t.indexOf('{');
+  if(brace > -1) t = t.slice(0, brace);
+  t = t.replace(/\s+/g, ' ').trim();
+  return t || 'the AI service did not answer';
+}
 function aiErrText(code){
   if(code === 400 || code === 401 || code === 403) return 'key rejected - check the key was copied in full';
   if(code === 404) return 'model not found - the Model box has a name this account cannot use; try gemini-helium';
-  if(code === 429) return 'key is valid but the free limit is used up for now - try again later';
+  if(code === 429) return 'the free limit for this key is used up for now - try again later';
+  if(code === 503) return 'the AI is busy right now (Google is at capacity) - AI abhi busy hai, thori der baad try karein';
   if(code >= 500) return 'the AI service is not responding right now';
   return 'HTTP ' + code;
 }
