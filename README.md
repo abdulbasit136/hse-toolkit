@@ -31,6 +31,18 @@ The browser demo opens with sample data so every screen has something in it. To 
 
 Want to skip the sample data entirely? The Android app starts empty. For the browser, download the app's page from this repository and open it in Chrome - the file in `index.html` is the demo, and the same toolkit with no sample data is what the app ships.
 
+## Connect your own AI key (optional)
+
+The app works fully without any key. A key only adds free-form answers and voice-style requests.
+
+1. **Settings & Data → Your own AI key.**
+2. **Provider:** choose *Google AI Studio (free key)* or *OpenAI-compatible*.
+3. **Google AI Studio:** open https://aistudio.google.com/apikey, press *Create API key*, paste it. Leave the model as it is. This is the easiest free option.
+4. **OpenAI-compatible:** paste the provider's base URL, its key and the exact model name from that provider's models page. Examples of base URLs: OpenAI `https://api.openai.com/v1`, OpenRouter `https://openrouter.ai/api/v1`, Groq `https://api.groq.com/openai/v1`. OpenRouter and Groq have free tiers.
+5. Press **Save AI settings**, then **Test connection**. The message tells you which provider was tested.
+
+The key stays on the device, is only used when you ask the assistant something, and is left out of every backup file. If the provider is busy the app waits and tries again, then falls back to a lighter model on Google, and if nothing answers it runs your sentence as a normal offline command.
+
 ## What is inside
 
 - **Safety observations** — photos, closeout photos, due dates, overdue tracking
@@ -45,7 +57,7 @@ Want to skip the sample data entirely? The Android app starts empty. For the bro
 - **HSE activities, chemical register with SDS, mock drills**
 - **Dashboard** — KPI against your own targets, charts, and what needs attention today
 - **Export** — Excel (with an analysis sheet), CSV, Word and print/PDF
-- **Assistant** — run the app from a sentence; optionally connect your own free Google AI Studio key for plain-language answers from your records
+- **Assistant** — run the app from a sentence, in English or Roman Urdu, by typing or by voice. Connect your own AI key and it also answers in plain language and carries out what you ask (add, close, delete, export, switch project) with a confirmation before anything destructive. Any provider works: a free Google AI Studio key, or any OpenAI-compatible service (OpenAI, OpenRouter, Groq) with its base URL and model name.
 - **Alerts** — overdue closeouts, expiring certificates, open high risks, planned drills
 
 Works on a phone or a laptop. One HTML file: keep it anywhere and it keeps working.
