@@ -407,6 +407,13 @@ body.dark table.mini th{color:#b9c9dc}
   .toolbar .btn{flex:1 1 100%;justify-content:center}
   table.mini th,table.mini td{padding:6px 6px;font-size:12px}
 }
+
+/* assistant mic: idle, listening, working */
+.asst-in .mic{display:inline-flex;align-items:center;justify-content:center;padding:0 9px;height:36px;flex:0 0 auto}
+.asst-in .mic.rec{background:#dc2626;border-color:#dc2626;color:#fff;animation:micPulse 1.2s ease-in-out infinite}
+.asst-in .mic.busy{opacity:.65}
+@keyframes micPulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.55)}70%{box-shadow:0 0 0 9px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+@media print{.asst-in .mic{display:none!important}}
 </style>
 </head>
 <body>
@@ -943,7 +950,7 @@ body.dark table.mini th{color:#b9c9dc}
     </div>
     <div class="muted" style="font-size:12.5px;font-weight:600;margin-bottom:6px">Your own AI key (optional)</div>
     <p class="muted" style="margin-bottom:8px;font-size:12px">Optional, and only your own key: nothing is bundled and there is no shared account. It is stored only on this device, it is used only when you ask the assistant something, and only that question plus a summary of your records is sent to that provider. Without a key, or with no internet, everything falls back to the built-in offline assistant. Works the same in the browser file and in the Android app.</p>
-    <p class="muted" style="margin-bottom:10px;font-size:12px">To get a free key: open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> (free Google account), sign in, press <b>Create API key</b>, copy it, paste it below, then press <b>Save AI settings</b> and <b>Test connection</b>. The key starts with AIza. Leave the Model box as it is unless Google tells you otherwise.</p>
+    <p class="muted" style="margin-bottom:10px;font-size:12px">To get a free key: open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> (free Google account), sign in, press <b>Create API key</b>, copy it, paste it below, then press <b>Save AI settings</b> and <b>Test connection</b>. Google now issues two key formats: older keys start with <b>AIza</b> (about 39 characters) and keys created in 2026 start with <b>AQ.</b> (about 53 characters, tied to a service account). Both work here - paste whichever one you were given. Leave the Model box as it is unless Google tells you otherwise.</p>
     <div class="f-grid">
       <div class="f"><label>API key</label><input id="s-aikey" type="password" autocomplete="off" placeholder="Paste your own key"></div>
       <div class="f"><label>Model</label><input id="s-aimodel" placeholder="gemini-helium"></div>
@@ -1034,6 +1041,10 @@ body.dark table.mini th{color:#b9c9dc}
   <div class="asst-log" id="asstLog"></div>
   <div class="chips" id="asstChips"></div>
   <div class="asst-in">
+    <button class="btn sm mic" id="asstMic" onclick="asstVoice()" title="Speak instead of typing" aria-label="Speak instead of typing" style="display:none">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+    </button>
+    <button class="btn sm" id="asstLang" onclick="asstVoiceLang()" title="Voice language" style="display:none;padding:0 8px;font-size:11.5px">EN</button>
     <input id="asstInput" placeholder="Tell me what to do..." autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();asstSend();}">
     <button class="btn primary" onclick="asstSend()">Send</button>
   </div>
@@ -1438,6 +1449,7 @@ function openAsst(){
   var key = ((DB.settings || {}).aiKey || '').trim();
   var mode = document.getElementById('asstMode');
   if(mode) mode.textContent = key ? (navigator.onLine === false ? 'your key - no internet' : 'online with your key') : 'offline';
+  asstVoiceInit();
   setTimeout(function(){ var i = document.getElementById('asstInput'); if(i) i.focus(); }, 60);
 }
 function closeAsst(noPop){
@@ -1454,6 +1466,108 @@ function asstSend(){
   i.value = '';
   asstSay(v, 'me');
   asstRun(v);
+}
+
+/* ---------- voice input: speak the request instead of typing it ---------- */
+var ASST_VOICE = {on:false, got:'', lang:'', rec:null};
+function asstVoiceNative(){
+  try{ return !!(window.HSEApp && typeof window.HSEApp.startVoice === 'function'); }catch(e){ return false; }
+}
+function asstVoiceSupported(){
+  if(asstVoiceNative()) return true;
+  return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+}
+function asstVoiceInit(){
+  var mic = document.getElementById('asstMic'), lang = document.getElementById('asstLang');
+  if(!mic) return;
+  if(!asstVoiceSupported()){ mic.style.display = 'none'; if(lang) lang.style.display = 'none'; return; }
+  mic.style.display = '';
+  if(lang) lang.style.display = '';
+  ASST_VOICE.lang = ASST_VOICE.lang || ((DB.settings || {}).asstLang || 'en-US');
+  asstVoiceLabel();
+}
+function asstVoiceLabel(){
+  var el = document.getElementById('asstLang');
+  if(!el) return;
+  el.textContent = /^ur/i.test(ASST_VOICE.lang) ? 'اردو' : (/^hi/i.test(ASST_VOICE.lang) ? 'हिंदी' : 'EN');
+}
+function asstVoiceLang(){
+  var order = ['en-US','ur-PK','hi-IN'];
+  var i = order.indexOf(ASST_VOICE.lang);
+  ASST_VOICE.lang = order[(i + 1) % order.length];
+  DB.settings = DB.settings || {};
+  DB.settings.asstLang = ASST_VOICE.lang;
+  save();
+  asstVoiceLabel();
+  toast('Voice language: ' + (ASST_VOICE.lang === 'ur-PK' ? 'Urdu' : ASST_VOICE.lang === 'hi-IN' ? 'Hindi' : 'English'));
+}
+function asstVoiceMark(state){
+  var mic = document.getElementById('asstMic');
+  if(!mic) return;
+  mic.classList.toggle('rec', state === 'listening');
+  mic.classList.toggle('busy', state === 'working');
+  mic.setAttribute('aria-label', state === 'listening' ? 'Listening - tap to stop' : 'Speak instead of typing');
+}
+function asstVoiceHeard(text){
+  var input = document.getElementById('asstInput');
+  var heard = String(text || '').trim();
+  if(!heard) return;
+  if(input) input.value = heard;
+  asstSend();
+}
+window.__voiceResult = function(text){ ASST_VOICE.on = false; asstVoiceMark(''); asstVoiceHeard(text); };
+window.__voiceError = function(code){
+  ASST_VOICE.on = false; asstVoiceMark('');
+  var c = String(code || '');
+  if(c === 'not-allowed') toast('Microphone is blocked - allow it for this app in your phone settings, then tap the mic again');
+  else if(c === 'no-speech') toast('I did not hear anything - tap the mic and try again');
+  else if(c === 'network') toast('Voice needs a connection on this device; typing still works');
+  else if(c === 'unavailable') toast('Speech recognition is not installed on this device - you can type instead');
+  else if(c) toast('Voice input failed (' + c + ') - you can still type');
+};
+function asstVoiceStop(){
+  if(ASST_VOICE.rec){ try{ ASST_VOICE.rec.stop(); }catch(e){} }
+  ASST_VOICE.on = false;
+  asstVoiceMark('');
+}
+function asstVoice(){
+  if(ASST_VOICE.on){ asstVoiceStop(); return; }
+  if(!asstVoiceSupported()){ toast('Voice input needs Chrome or the phone keyboard microphone'); return; }
+  ASST_VOICE.on = true;
+  asstVoiceMark('listening');
+  if(asstVoiceNative()){
+    try{ window.HSEApp.startVoice(ASST_VOICE.lang); }
+    catch(e){ ASST_VOICE.on = false; asstVoiceMark(''); window.__voiceError('unavailable'); }
+    return;
+  }
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var rec;
+  try{ rec = new SR(); }catch(e){ ASST_VOICE.on = false; asstVoiceMark(''); toast('Voice input is not available in this browser'); return; }
+  rec.lang = ASST_VOICE.lang || 'en-US';
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+  rec.continuous = false;
+  ASST_VOICE.rec = rec;
+  var input = document.getElementById('asstInput');
+  var base = input ? input.value.trim() : '';
+  rec.onresult = function(e){
+    var txt = '';
+    for(var i = e.resultIndex; i < e.results.length; i++){ txt += e.results[i][0].transcript; }
+    if(input) input.value = (base ? base + ' ' : '') + txt.trim();
+  };
+  rec.onerror = function(e){
+    ASST_VOICE.rec = null;
+    window.__voiceError((e && e.error) || 'error');
+  };
+  rec.onend = function(){
+    ASST_VOICE.rec = null;
+    ASST_VOICE.on = false;
+    asstVoiceMark('');
+    var heard = input ? input.value.trim() : '';
+    if(heard && heard !== base) asstSend();
+  };
+  try{ rec.start(); }
+  catch(e){ ASST_VOICE.rec = null; ASST_VOICE.on = false; asstVoiceMark(''); toast('Could not start the microphone - try again'); }
 }
 function asstConfirm(text, fn){
   ASST.pending = fn;
@@ -1474,11 +1588,188 @@ function asstHelp(){
     + '- find <text>\n'
     + '- export <module> excel | csv | word\n'
     + '- backup, print, undo, redo, dark, light\n'
-    + '- project <name>   (switch to that camp or site)';
+    + '- project <name>   (switch to that camp or site)\n'
+    + 'Tap the mic and speak instead of typing (English, Urdu or Hindi - tap the EN chip to change).\n'
+    + 'Say it however you like - English or Roman Urdu, for example "OBS-018 band kar do, kaam ho gaya hai" or "kal due hone wali cheezen dikhao". With your own AI key connected I also understand longer requests and carry them out.';
 }
-function asstRun(text){
+
+/* ---------- free wording (English or Roman Urdu) mapped onto the same actions ---------- */
+function asstAdd(kind, opts){
+  /* create a record the way the form would, from one sentence: used by the assistant when
+     the user asks for something to be logged in their own words */
+  opts = opts || {};
+  var spec = SPECS[kind];
+  if(!spec) return null;
+  var today = todayISO(), rec = {};
+  spec.fields.forEach(function(f){
+    if(f.t === 'photos' || f.t === 'checklist' || f.t === 'cklib' || f.t === 'tbtlib' || f.t === 'drilllib') return;
+    var v = '';
+    if(f.k === 'date') v = opts.date || today;
+    else if(f.t === 'month') v = (opts.date || today).slice(0, 7);
+    else if(f.k === 'time') v = opts.time || '09:00';
+    else if(f.k === 'site') v = opts.site || ((DB.settings || {}).site || '') || 'Not specified';
+    else if(f.k === 'projectId') v = opts.projectId || DB.cur || '';
+    else if(f.t === 'select') v = (f.o && f.o.length ? f.o[0] : '');
+    else if(f.t === 'number') v = 0;
+    rec[f.k] = v;
+  });
+  if(opts.text){
+    var placed = false;
+    spec.fields.forEach(function(f){
+      if(placed) return;
+      if(/^(description|title|topic|name|hazard|scenario|location|item|activity)$/.test(f.k)){ rec[f.k] = opts.text; placed = true; }
+    });
+    if(!placed && spec.fields.some(function(f){ return f.k === 'notes'; })) rec.notes = opts.text;
+  }
+  spec.fields.forEach(function(f){
+    if(f.req && !String(rec[f.k] === undefined ? '' : rec[f.k]).trim()) rec[f.k] = opts.text || (f.t === 'date' ? today : 'Not specified');
+  });
+  if(spec.fields.some(function(f){ return f.k === 'status'; }) && !rec.status) rec.status = 'Open';
+  rec.id = uid(); rec.ref = nextRef(kind); rec.created = new Date().toISOString();
+  snap('add ' + (spec.title || kind));
+  (DB[kind] = DB[kind] || []).unshift(rec);
+  if(!save()) return null;
+  renderAll();
+  return rec;
+}
+function asstNorm(raw){
+  /* turns everyday wording - English or Roman Urdu - into the command the app already runs.
+     Returns null when the sentence is not an action (it then goes to the AI or the help reply). */
+  var t = String(raw || '').trim(), low = t.toLowerCase();
+  if(!t) return null;
+  var ref = asstRef(t);
+  var hasRef = /\b[A-Za-z]{2,4}-\d{1,4}\b/.test(t) || /\b\d{1,3}\b/.test(t);
+  var note = '';
+  var mN = /(?:because|kyunke|kyon ke|kyunki|kyun ke|note|saying|kehna|kehte hue|likh do)[:\s]+(.+)$/i.exec(t);
+  if(mN) note = mN[1].trim();
+  if(hasRef && /\b(delete|remove|drop|hata|hatao|mita|mitao|nikal|nikalo)\b/.test(low)) return 'delete ' + ref;
+  if(hasRef && /\b(close|closed|complete|completed|finish|finished|done|resolve|resolved|band|bandh|khatam|mukammal|hal)\b/.test(low))
+    return 'close ' + ref + (note ? ' with note ' + note : '');
+  if(/\b(kitne|kitni|kitna|how many|count|number of)\b/.test(low)){
+    var kc = asstKindOf(low);
+    return 'how many ' + (kc ? kc.label : 'observations');
+  }
+  if(/\b(overdue|late|pending|baqi|baaki|bacha|bachay|bachi)\b/.test(low) || /due this week|is hafte|kal due|due tomorrow|aaj due/.test(low))
+    return 'what is overdue';
+  var mF = /\b(?:find|search|dhoondo|dhundo|dhoond|kahan hai|kaha hai)\b\s*(.+)$/i.exec(t);
+  if(mF && mF[1].trim()) return 'find ' + mF[1].trim();
+  var mF2 = /^(.+?)\s+(?:dhoondo|dhundo|dhoond do|dhoond|search karo|find karo|talash karo)$/i.exec(t);
+  if(mF2 && mF2[1].trim()) return 'find ' + mF2[1].trim();
+  if(/\b(show|open|dikha|dikhao|dikha do|kholo|khol do|khol)\b/.test(low)){
+    var ks = asstKindOf(low);
+    if(ks) return 'show ' + ks.label;
+  }
+  if(/\b(export|download|excel|csv|word)\b/.test(low)){
+    var ke = asstKindOf(low);
+    if(ke) return 'export ' + ke.label + (/csv/.test(low) ? ' csv' : /word|docx/.test(low) ? ' word' : ' excel');
+  }
+  var mPr = /^(?:project|site)\s+(.+?)(?:\s+(?:par|pe|mein|me|ko|per)\b.*|\s+(?:switch|jaye|jao|karo|badlo|chalao)\b.*)?$/i.exec(t);
+  if(mPr && mPr[1].trim()) return 'project ' + mPr[1].trim();
+  /* the AI's older command grammar: ADD OBS <text> AT <site> */
+  var mAi = /^add\s+(obs|inc|insp|trn|drill|risk|ppe|cert|permit|chem|act|hours)\b\s*(.*)$/i.exec(t);
+  if(mAi){
+    var map = {obs:'observation', inc:'incident', insp:'inspection', trn:'training', drill:'drill',
+               risk:'risk assessment', ppe:'ppe', cert:'certificate', permit:'permit', chem:'chemical',
+               act:'activity', hours:'man-hours'};
+    return 'add ' + map[mAi[1].toLowerCase()] + ' ' + mAi[2];
+  }
+  return null;
+}
+function asstOpRun(a){
+  /* one action the AI decided on, executed with the app's own functions */
+  a = a || {};
+  var op = String(a.op || '').toLowerCase();
+  var kind = String(a.kind || '').toLowerCase();
+  var label = SPECS[kind] ? SPECS[kind].title : kind;
+  if(op === 'add'){
+    var k = SPECS[kind] ? kind : ((asstKindOf(String(a.text || '')) || {}).k || 'obs');
+    var rec = asstAdd(k, {text: a.text || a.title || '', site: a.site || '', projectId: a.project_id || ''});
+    return rec ? ('Added ' + rec.ref + ' (' + (SPECS[k].title || k) + ').') : ('I could not add that ' + (SPECS[k].title || k) + '.');
+  }
+  if(op === 'close'){
+    var f = asstFind(a.ref);
+    if(!f) return 'I could not find ' + (a.ref || 'that reference') + '.';
+    snap('close ' + f.rec.ref);
+    f.rec.status = 'Closed';
+    if(f.kind === 'obs' && !f.rec.closeDate) f.rec.closeDate = todayISO();
+    if(a.note) f.rec.closeNote = a.note;
+    save(); renderAll();
+    return 'Closed ' + f.rec.ref + (a.note ? ' with your note' : '') + '. Undo is available.';
+  }
+  if(op === 'delete'){
+    var f2 = asstFind(a.ref);
+    if(!f2) return 'I could not find ' + (a.ref || 'that reference') + '.';
+    del(f2.kind, f2.rec.id);
+    return 'Deleted ' + f2.rec.ref + '.';
+  }
+  if(op === 'settings'){
+    DB.settings = DB.settings || {};
+    ['company','name','title','site'].forEach(function(k){ if(a[k] !== undefined && a[k] !== '') DB.settings[k] = String(a[k]); });
+    save(); loadSettings(); renderAll();
+    return 'Settings updated.';
+  }
+  if(op === 'add_project'){
+    var pn = String(a.name || a.text || '').trim();
+    if(!pn) return 'I need a project name for that.';
+    DB.projects = DB.projects || [];
+    if(DB.projects.some(function(p){ return p.name.toLowerCase() === pn.toLowerCase(); })) return 'That project already exists.';
+    snap('project added');
+    DB.projects.push({id:uid(), name:pn});
+    save(); renderAll();
+    return 'Project added: ' + pn + '.';
+  }
+  if(op === 'quiet'){
+    DB.settings = DB.settings || {};
+    DB.settings.notify = DB.settings.notify || {};
+    DB.settings.notify.on = a.on === false ? true : false;
+    save(); loadNotify();
+    return DB.settings.notify.on ? 'Phone notifications back on.' : 'Phone notifications muted. The bell still works.';
+  }
+  if(op === 'show' && kind){ asstRun('show ' + label, true); return ''; }
+  if(op === 'count'){ asstRun('how many ' + (kind ? label : 'observations'), true); return ''; }
+  if(op === 'find'){ asstRun('find ' + String(a.text || ''), true); return ''; }
+  if(op === 'export'){ asstRun('export ' + (kind ? label : 'observations') + ' ' + String(a.format || 'excel'), true); return ''; }
+  if(op === 'project'){ asstRun('project ' + String(a.name || a.text || ''), true); return ''; }
+  var simple = {overdue:'what is overdue', summary:'summary', backup:'backup', print:'print', undo:'undo',
+                redo:'redo', dark:'dark', light:'light'};
+  if(simple[op]){ asstRun(simple[op], true); return ''; }
+  if(op === 'reset'){
+    doReset();
+    return 'Everything reset. Reload the page for a clean start.';
+  }
+  return '';
+}
+function asstPlanExec(actions){
+  /* the AI decides what to do, the app does it here - destructive steps ask first */
+  if(!Array.isArray(actions) || !actions.length) return false;
+  var destructive = actions.filter(function(a){ return /^(delete|close|reset)$/i.test(String((a || {}).op || '')); });
+  var safe = actions.filter(function(a){ return !/^(delete|close|reset)$/i.test(String((a || {}).op || '')); });
+  var done = [];
+  safe.forEach(function(a){ var line = asstOpRun(a); if(line) done.push(line); });
+  if(done.length) asstSay(done.join('\n'), 'ai');
+  if(destructive.length){
+    var what = destructive.map(function(a){
+      var r = String(a.ref || '').toUpperCase();
+      var o = String(a.op || '').toLowerCase();
+      if(o === 'reset') return 'reset everything';
+      return (o === 'delete' ? 'delete ' : 'close ') + (r || 'that record') + (a.note ? ' (' + a.note + ')' : '');
+    }).join(', ');
+    asstConfirm('I am ready to ' + what + '. Kar dun?', function(){
+      var lines = [];
+      destructive.forEach(function(a){ var l = asstOpRun(a); if(l) lines.push(l); });
+      asstSay(lines.length ? lines.join('\n') : 'Done.', 'ai');
+    });
+    return true;
+  }
+  return done.length > 0;
+}
+function asstRun(text, _norm){
   var raw = String(text || '').trim(), low = raw.toLowerCase();
   if(!raw) return true;
+  if(!_norm){
+    var conv = asstNorm(raw);
+    if(conv && conv.toLowerCase() !== low) return asstRun(conv, true);
+  }
 
   if(/^(help|what can you do|commands)\b/.test(low)){ asstSay(asstHelp(), 'ai'); return true; }
   if(/^(hi|hello|hey|salam|assalam)\b/.test(low)){ asstSay('Ready when you are. Ask for "what is overdue" or tell me to add something.', 'ai'); return true; }
@@ -1709,11 +2000,12 @@ function asstRun(text){
     aiAnswer(raw).then(function(res){
       asstThinkEnd();
       if(res && res.text) asstSay(res.text, 'ai');
+      if(res && res.actions && res.actions.length){ asstPlanExec(res.actions); return; }
       if(res && res.command){
         asstSay('Running: ' + res.command, 'ai');
         if(!asstRun(res.command)) asstSay('I could not run that one. Type "help" for the commands I can run.', 'ai');
       }
-      if(res && !res.text && !res.command) asstSay('The AI reply came back empty. Try rephrasing, or type "help".', 'ai');
+      if(res && !res.text && !res.command && !(res.actions && res.actions.length)) asstSay('The AI reply came back empty. Try rephrasing, or type "help".', 'ai');
     }).catch(function(err){
       asstThinkEnd();
       var why = err && err.message ? err.message : '';
@@ -1760,11 +2052,22 @@ function aiAnswer(text){
   var model = (s.aiModel || 'gemini-helium').trim();
   if(!key) return Promise.reject(new Error('no key'));
   var sys = 'You are the assistant inside HSE Toolkit, an offline safety-management app used by HSE officers and camp or facility managers. '
-    + 'Answer in short, practical language (two to five sentences). Use only the app data given below; if something is not there, say so instead of inventing it. '
-    + 'Keep to HSE work and to what this app does. If the user asks for an action the app can perform, end your reply with one final line '
-    + 'exactly in the form COMMAND: <command> and nothing after it.\n'
-    + 'Commands: ADD OBS <text> [AT <site>]; ADD INC <text>; ADD INSP <title>; ADD TRN <topic>; ADD DRILL <scenario>; ADD RISK <hazard>; ADD PPE <item>; ADD CERT <name>; ADD PERMIT <location>; ADD CHEM <name>; ADD ACT <title>; '
-    + 'CLOSE <REF>; DELETE <REF>; OVERDUE; SHOW <module>; COUNT <module>; FIND <text>; EXPORT <module> EXCEL|CSV|WORD; BACKUP; PRINT; UNDO; REDO; DARK; LIGHT; PROJECT <name>; SUMMARY.\n'
+    + 'You answer AND you act: the user can ask anything in English or Roman Urdu and you decide what the app should do. '
+    + 'Reply with JSON only, no markdown fence, exactly this shape: '
+    + '{"say":"your answer in the same language the user wrote in, two to four short sentences","actions":[],"needs_confirm":false}. '
+    + 'Put one object per thing the user asked for in "actions", and use only these: '
+    + '{"op":"add","kind":"obs|inc|insp|trn|ppe|cert|permit|chem|drill|risk|act|hours","text":"what to record","site":"site name"}; '
+    + '{"op":"close","ref":"OBS-122","note":"optional closeout note"}; {"op":"delete","ref":"OBS-122"}; '
+    + '{"op":"show","kind":"obs"}; {"op":"count","kind":"obs"}; {"op":"find","text":"fire exit"}; '
+    + '{"op":"export","kind":"obs","format":"excel|csv|word"}; {"op":"project","name":"Al Wasl"}; '
+    + '{"op":"add_project","name":"Al Wasl"}; {"op":"settings","company":"...","name":"...","title":"...","site":"..."}; '
+    + '{"op":"quiet","on":true}; {"op":"overdue"}; {"op":"summary"}; {"op":"backup"}; {"op":"print"}; '
+    + '{"op":"undo"}; {"op":"redo"}; {"op":"dark"}; {"op":"light"}; {"op":"reset"}. '
+    + 'Rules: include an action only when the user actually asked for that change or view. Answer plain questions with an empty actions list. '
+    + 'The app asks the user to confirm deletes, closes and reset before running them, so you may include those. '
+    + 'Never invent a ref: use only refs that appear in the data below, and if the user names a record you cannot find, say so and do not act. '
+    + 'Use only the app data given below; if something is not there, say so instead of inventing it. '
+    + 'Keep to HSE work and to what this app does. '
     + 'App data now: ' + aiContext();
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
   var body = {systemInstruction:{parts:[{text:sys}]}, contents:[{role:'user', parts:[{text:text}]}],
@@ -1774,10 +2077,23 @@ function aiAnswer(text){
       var parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
       var out = parts ? parts.map(function(p){ return p.text || ''; }).join('').trim() : '';
       if(!out) throw new Error('empty reply');
-      var cmd = '';
+      var cmd = '', plan = null;
+      var clean = out.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+      var i0 = clean.indexOf('{'), i1 = clean.lastIndexOf('}');
+      if(i0 > -1 && i1 > i0){
+        try{
+          var jp = JSON.parse(clean.slice(i0, i1 + 1));
+          if(jp && (typeof jp.say === 'string' || Array.isArray(jp.actions))) plan = jp;
+        }catch(e){}
+      }
       var m = /\bCOMMAND:\s*([^\n]+)\s*$/i.exec(out);
       if(m){ cmd = m[1].trim(); out = out.slice(0, m.index).trim(); }
-      return {text: out, command: cmd};
+      if(plan){
+        return {text: String(plan.say || '').trim(), command: '',
+                actions: Array.isArray(plan.actions) ? plan.actions : [],
+                needsConfirm: !!plan.needs_confirm};
+      }
+      return {text: out, command: cmd, actions: []};
     });
 }
 function aiErrText(code){
@@ -1787,19 +2103,25 @@ function aiErrText(code){
   if(code >= 500) return 'the AI service is not responding right now';
   return 'HTTP ' + code;
 }
+function aiKeyShape(k){
+  /* Google AI Studio issues two shapes: older AIza... keys (~39 chars) and the authorization
+     keys introduced in 2026 that start with AQ. (~53 chars). Judge the shape only - a lenient
+     length and charset check - and let the real Test connection call decide if the key works. */
+  return /^[A-Za-z0-9._-]{20,200}$/.test(k || '');
+}
 function aiKeyFromForm(){
   var ak = document.getElementById('s-aikey');
   var typed = ak ? ak.value.trim() : '';
   /* check the shape first, so a mistyped key is never saved over a working one */
-  if(typed && (typed.length < 20 || typed.indexOf('AIza') !== 0)) return typed;
+  if(typed && !aiKeyShape(typed)) return typed;
   if(typed && typed !== ((DB.settings || {}).aiKey || '')) saveAI();
   return ((DB.settings || {}).aiKey || '').trim();
 }
 function testAIKey(){
   var key = aiKeyFromForm();
   if(!key){ toast('Paste your API key in the box above first'); return; }
-  if(key.length < 20 || key.indexOf('AIza') !== 0){
-    toast('That does not look like a Google AI Studio key - they start with AIza and are about 39 characters');
+  if(!aiKeyShape(key)){
+    toast('That does not look like a Google AI Studio key - it should be one long token with no spaces. Copy it again from aistudio.google.com/apikey');
     return;
   }
   if(navigator.onLine === false){ toast('No internet right now - the offline assistant still works'); return; }
