@@ -1205,7 +1205,16 @@ window.HSEBack = HSEBack;
 
 /* panels (alerts, assistant) get their own history entry so back closes them first */
 function sheetPush(){ if(ROUTE.silent) return; ROUTE.modal = true; routePush({s:'modal', k:sectionNow()}); }
-function sheetPop(){ if(ROUTE.modal && !ROUTE.silent){ ROUTE.modal = false; try{ history.back(); }catch(e){} } }
+function sheetPop(){
+  /* rewrite the panel's own entry back to the section instead of calling history.back():
+     back() is asynchronous, so a navigation right after closing a panel (the assistant's
+     "show certificates", an alert opening its record) used to be undone by the pending pop. */
+  if(ROUTE.modal && !ROUTE.silent){
+    ROUTE.modal = false;
+    try{ history.replaceState({hse:{s:'sec', k:sectionNow()}}, '', routeHash({s:'sec', k:sectionNow()})); }
+    catch(e){ try{ history.back(); }catch(e2){} }
+  }
+}
 
 /* ================= alerts: one list, built from the records ================= */
 function alertList(){
@@ -1436,11 +1445,13 @@ function openAsst(){
   if(mode) mode.textContent = key ? (navigator.onLine === false ? 'your key - no internet' : 'online with your key') : 'offline';
   setTimeout(function(){ var i = document.getElementById('asstInput'); if(i) i.focus(); }, 60);
 }
-function closeAsst(){
+function closeAsst(noPop){
   var el = document.getElementById('asst'); if(!el) return;
   var was = el.classList.contains('show');
   el.classList.remove('show');
-  if(was) sheetPop();
+  /* noPop: a form opened from inside the assistant takes over the modal entry,
+     so the assistant must not pop it away underneath the form */
+  if(was && !noPop) sheetPop();
 }
 function asstSend(){
   var i = document.getElementById('asstInput'); if(!i) return;
@@ -1510,8 +1521,7 @@ function asstRun(text){
         else if(kd.k === 'chem'){ setVal('name', body); }
         else if(kd.k === 'act'){ setVal('title', body); }
       }
-      closeAsst();
-      asstSay('', 'ai');
+      closeAsst(true);
       toast('Form opened - check it and save');
       return true;
     }
@@ -1992,14 +2002,29 @@ function openForm(kind, id){
   Object.keys(photoBuf).forEach(drawThumbs);
   document.getElementById('overlay').classList.add('show');
   document.body.style.overflow = 'hidden';
-  if(!ROUTE.silent){ ROUTE.modal = true; routePush({s:'modal', k:sectionNow()}); }
+  if(!ROUTE.silent){
+    var hadModal = ROUTE.modal;
+    ROUTE.modal = true;
+    if(hadModal){
+      /* a panel is already open: replace its entry instead of stacking a second one,
+         so one Back closes the form and the next leaves the screen */
+      try{ history.replaceState({hse:{s:'modal', k:sectionNow()}}, '', routeHash({s:'modal', k:sectionNow()})); }
+      catch(e){ routePush({s:'modal', k:sectionNow()}); }
+    } else {
+      routePush({s:'modal', k:sectionNow()});
+    }
+  }
 }
 function setVal(k, v){ var el = document.getElementById('fld-' + k); if(el) el.value = v; }
 function getVal(k){ var el = document.getElementById('fld-' + k); return el ? el.value.trim() : ''; }
 function closeForm(){
   var wasOpen = document.getElementById('overlay').classList.contains('show');
   document.getElementById('overlay').classList.remove('show'); document.body.style.overflow = ''; cur = null;
-  if(wasOpen && ROUTE.modal && !ROUTE.silent){ ROUTE.modal = false; try{ history.back(); }catch(e){} }
+  if(wasOpen && ROUTE.modal && !ROUTE.silent){
+    ROUTE.modal = false;
+    try{ history.replaceState({hse:{s:'sec', k:sectionNow()}}, '', routeHash({s:'sec', k:sectionNow()})); }
+    catch(e){ try{ history.back(); }catch(e2){} }
+  }
 }
 
 function addCkRow(){ ckItems.push({t:'', r:'Pass'}); renderCk(); }
