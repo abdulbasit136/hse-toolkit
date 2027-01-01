@@ -6,7 +6,7 @@ No account, no subscription, no ads, no tracking. Your records stay on your own 
 
 ## Try it in the browser
 
-**https://USERNAME.github.io/hse-toolkit/**
+**https://abdulbasit136.github.io/hse-toolkit/**
 
 Opens straight into a working copy filled with sample data (fictional company and records) so you can see every screen before you start your own. Nothing to install.
 
