@@ -950,11 +950,19 @@ body.dark table.mini th{color:#b9c9dc}
     </div>
     <div class="muted" style="font-size:12.5px;font-weight:600;margin-bottom:6px">Your own AI key (optional)</div>
     <p class="muted" style="margin-bottom:8px;font-size:12px">Optional, and only your own key: nothing is bundled and there is no shared account. It is stored only on this device, it is used only when you ask the assistant something, and only that question plus a summary of your records is sent to that provider. Without a key, or with no internet, everything falls back to the built-in offline assistant. Works the same in the browser file and in the Android app.</p>
-    <p class="muted" style="margin-bottom:10px;font-size:12px">To get a free key: open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> (free Google account), sign in, press <b>Create API key</b>, copy it, paste it below, then press <b>Save AI settings</b> and <b>Test connection</b>. Google now issues two key formats: older keys start with <b>AIza</b> (about 39 characters) and keys created in 2026 start with <b>AQ.</b> (about 53 characters, tied to a service account). Both work here - paste whichever one you were given. Leave the Model box as it is unless you want a different one: any model name your key can use works there, for example <b>gemini-3.5-flash-lite</b> (lighter and faster) or <b>gemini-3.8-flash</b>. If the default is busy, the app tries the lighter model on its own.</p>
+    <p class="muted" style="margin-bottom:10px;font-size:12px">To get a free key: open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> (free Google account), sign in, press <b>Create API key</b>, copy it, paste it below, then press <b>Save AI settings</b> and <b>Test connection</b>. Google now issues two key formats: older keys start with <b>AIza</b> (about 39 characters) and keys created in 2026 start with <b>AQ.</b> (about 53 characters, tied to a service account). Both work here - paste whichever one you were given. Any provider works, not only Google: choose <b>OpenAI-compatible</b> above and paste that provider's base URL (for example <b>https://api.openai.com/v1</b>, <b>https://openrouter.ai/api/v1</b> or <b>https://api.groq.com/openai/v1</b>), its key and the exact model name from that provider's own models page. Leave the Model box as it is unless you want a different one: any model name your key can use works there, for example <b>gemini-3.5-flash-lite</b> (lighter and faster) or <b>gemini-3.8-flash</b>. If the default is busy, the app tries the lighter model on its own.</p>
     <div class="f-grid">
+      <div class="f"><label>Provider</label>
+        <select id="s-aiprov" onchange="aiProviderUI()">
+          <option value="google">Google AI Studio (free key)</option>
+          <option value="openai">OpenAI-compatible (OpenAI, OpenRouter, Groq...)</option>
+        </select>
+      </div>
       <div class="f"><label>API key</label><input id="s-aikey" type="password" autocomplete="off" placeholder="Paste your own key"></div>
+      <div class="f" id="f-aibase" style="display:none"><label>Base URL</label><input id="s-aibase" autocomplete="off" placeholder="https://openrouter.ai/api/v1"></div>
       <div class="f"><label>Model</label><input id="s-aimodel" placeholder="gemini-helium"></div>
     </div>
+    <p class="muted" id="aiProviderHint" style="margin-top:8px;font-size:12px"></p>
     <div class="row-actions" style="margin-top:12px">
       <button class="btn" onclick="saveAI()">Save AI settings</button>
       <button class="btn" onclick="testAIKey()">Test connection</button>
@@ -2074,7 +2082,7 @@ function aiContext(){
 }
 var AI_TIMEOUT_MS = 25000;
 var AI_CB = {}, AI_SEQ = 0;
-function aiPost(url, bodyStr){
+function aiPost(url, bodyStr, extraHeaders){
   /* In the Android app the request runs on a Java worker thread and the page polls for the
      answer, so a slow or dead request can never freeze the page and a lost callback cannot
      strand it either. The browser path uses fetch with a hard abort. */
@@ -2095,7 +2103,9 @@ function aiPost(url, bodyStr){
         clean();
         var secs = ((Date.now() - t0) / 1000).toFixed(1);
         if(raw && String(raw).indexOf('ERROR:') === 0){
-          reject(new Error(aiCleanErr(String(raw).slice(6)) + ' after ' + secs + 's'));
+          var et = String(raw).slice(6);
+          /* a parsed provider answer speaks for itself; the timing only helps on a dead request */
+          reject(new Error(/^HTTP\s+\d{3}/i.test(et) ? aiCleanErr(et) : (aiCleanErr(et) + ' after ' + secs + 's')));
           return;
         }
         try{ resolve(JSON.parse(raw)); }
@@ -2114,7 +2124,10 @@ function aiPost(url, bodyStr){
         clean();
         reject(new Error('no reply from the AI service in 25 seconds'));
       }, AI_TIMEOUT_MS);
-      try{ app.httpPostAsync(url, bodyStr, id); }
+      try{
+        try{ app.httpPostAsync(url, bodyStr, id, extraHeaders ? JSON.stringify(extraHeaders) : ''); }
+        catch(e1){ app.httpPostAsync(url, bodyStr, id); }   /* an older app build takes three arguments */
+      }
       catch(e){ if(!done){ clean(); reject(e); } }
     });
   }
@@ -2125,7 +2138,9 @@ function aiPost(url, bodyStr){
       try{ return Promise.resolve(JSON.parse(raw)); }catch(e){ return Promise.reject(new Error('bad reply')); }
     }catch(e){ return Promise.reject(e); }
   }
-  var ctl = null, timer2 = null, opts = {method:'POST', headers:{'Content-Type':'application/json'}, body: bodyStr};
+  var hdrs = {'Content-Type':'application/json'};
+  if(extraHeaders){ for(var hk in extraHeaders){ if(Object.prototype.hasOwnProperty.call(extraHeaders, hk)) hdrs[hk] = extraHeaders[hk]; } }
+  var ctl = null, timer2 = null, opts = {method:'POST', headers:hdrs, body: bodyStr};
   try{
     if(window.AbortController){
       ctl = new AbortController();
@@ -2174,18 +2189,30 @@ function aiAnswer(text){
     + 'The chat so far is included: a follow-up like "usay close kar do" or "close it" refers to the record named in the last turn. '
     + (ASST_MEM.lastRef ? ('The record this chat is about right now is ' + ASST_MEM.lastRef + '. ') : '')
     + 'App data now: ' + aiContext();
-  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
+  var prov = aiProvider();
   var turns = (ASST_MEM.hist || []).slice(-16).map(function(h){
     return {role: h.role === 'model' ? 'model' : 'user', parts:[{text: h.text}]};
   });
   /* the last turn is the message being sent now, so it is not repeated from history */
   if(turns.length && turns[turns.length - 1].role === 'user' && turns[turns.length - 1].parts[0].text === String(text).trim()) turns.pop();
   turns.push({role:'user', parts:[{text:text}]});
-  var body = {systemInstruction:{parts:[{text:sys}]}, contents:turns,
-              generationConfig:{temperature:0.25, maxOutputTokens:500}};
+  function googleReq(m){
+    return {url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent?key=' + encodeURIComponent(key),
+            headers: null,
+            body: {systemInstruction:{parts:[{text:sys}]}, contents:turns,
+                   generationConfig:{temperature:0.25, maxOutputTokens:500}}};
+  }
+  function openaiReq(m){
+    var msgs = [{role:'system', content:sys}].concat(turns.map(function(t){
+      return {role: t.role === 'model' ? 'assistant' : 'user', content: (t.parts && t.parts[0] ? t.parts[0].text : '')};
+    }));
+    return {url: aiBaseUrl() + '/chat/completions',
+            headers: {'Authorization': 'Bearer ' + key},
+            body: {model:m, messages:msgs, temperature:0.25, max_tokens:500}};
+  }
   function callModel(m){
-    var u = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent?key=' + encodeURIComponent(key);
-    return aiPost(u, JSON.stringify(body));
+    var r = prov === 'openai' ? openaiReq(m) : googleReq(m);
+    return aiPost(r.url, JSON.stringify(r.body), r.headers);
   }
   function busy(msg){ return /busy|overload|high demand|capacity|UNAVAILABLE|503|429/i.test(msg); }
   function transient(msg){ return busy(msg) || /internet|abort|connection|reset|timeout|25 seconds|bad reply|not responding|HTTP 5\d\d/i.test(msg); }
@@ -2202,6 +2229,7 @@ function aiAnswer(text){
   var BACKUP_MODEL = 'gemini-3.5-flash-lite';
   return attempt(model, 1).catch(function(err){
     var msg = String((err && err.message) || '');
+    if(prov === 'openai') throw err;              /* the lighter-model fallback is a Google one */
     if(!busy(msg) && !/not found|404/i.test(msg)) throw err;
     if(String(model).toLowerCase() === BACKUP_MODEL) throw err;
     /* still busy (or that model is not on this key): one go on the lighter free model */
@@ -2213,8 +2241,14 @@ function aiAnswer(text){
     return new Promise(function(res){ setTimeout(res, 500); }).then(function(){ return callModel(model); });
   })
     .then(function(j){
-      var parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
-      var out = parts ? parts.map(function(p){ return p.text || ''; }).join('').trim() : '';
+      var out = '';
+      if(prov === 'openai'){
+        var ch = j && j.choices && j.choices[0];
+        out = String((ch && ch.message && ch.message.content) || (ch && ch.text) || '').trim();
+      } else {
+        var parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
+        out = parts ? parts.map(function(p){ return p.text || ''; }).join('').trim() : '';
+      }
       if(!out) throw new Error('empty reply');
       var cmd = '', plan = null;
       var clean = out.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
@@ -2247,7 +2281,9 @@ function aiCleanErr(txt){
 }
 function aiErrText(code){
   if(code === 400 || code === 401 || code === 403) return 'key rejected - check the key was copied in full';
-  if(code === 404) return 'model not found - the Model box has a name this account cannot use; try gemini-helium';
+  if(code === 404) return aiProvider() === 'openai'
+    ? 'the provider does not recognise that base URL or model name - check both against the provider\'s own page'
+    : 'model not found - the Model box has a name this account cannot use; try gemini-helium';
   if(code === 429) return 'the free limit for this key is used up for now - try again later';
   if(code === 503) return 'the AI is busy right now (Google is at capacity) - AI abhi busy hai, thori der baad try karein';
   if(code >= 500) return 'the AI service is not responding right now';
@@ -2277,7 +2313,7 @@ function testAIKey(){
   if(navigator.onLine === false){ toast('No internet right now - the offline assistant still works'); return; }
   toast('Testing your key...');
   aiAnswer('Reply with exactly: connection ok').then(function(res){
-    toast('Key works - ' + ((res && res.text) ? res.text.slice(0, 60) : 'reply received'));
+    toast('Key works - ' + ((res && res.text) ? res.text.slice(0, 60) : 'reply received') + ' (' + (aiProvider() === 'openai' ? 'OpenAI-compatible' : 'Google AI Studio') + ')');
   }).catch(function(err){
     toast('Key test failed: ' + ((err && err.message) || 'unknown error'));
   });
@@ -3067,6 +3103,11 @@ function loadSettings(){
   loadNotify();
   var ak = document.getElementById('s-aikey'), am = document.getElementById('s-aimodel');
   if(ak) ak.value = (DB.settings && DB.settings.aiKey) || '';
+  var pv = document.getElementById('s-aiprov'), bs = document.getElementById('s-aibase'), am2 = document.getElementById('s-aimodel');
+  if(pv) pv.value = ((DB.settings || {}).aiProvider === 'openai') ? 'openai' : 'google';
+  if(bs) bs.value = (DB.settings || {}).aiBase || '';
+  if(am2 && !am2.value) am2.value = (DB.settings || {}).aiModel || '';
+  try{ aiProviderUI(); }catch(e){}
   if(am) am.value = (DB.settings && DB.settings.aiModel) || '';
   renderLogos();
   storageNote();
@@ -3155,13 +3196,41 @@ function loadNotify(){
     ? 'This is the Android app - changes take effect straight away.'
     : 'Browser version: the bell works, phone pop-ups need the Android app.';
 }
+function aiProvider(){
+  var p = ((DB.settings || {}).aiProvider || 'google');
+  return p === 'openai' ? 'openai' : 'google';
+}
+function aiBaseUrl(){
+  var b = ((DB.settings || {}).aiBase || '').trim();
+  if(!b) b = aiProvider() === 'openai' ? 'https://api.openai.com/v1' : '';
+  return b.replace(/\/+$/, '');
+}
+function aiProviderUI(){
+  var sel = document.getElementById('s-aiprov');
+  var prov = sel ? sel.value : aiProvider();
+  var box = document.getElementById('f-aibase');
+  if(box) box.style.display = prov === 'openai' ? '' : 'none';
+  var m = document.getElementById('s-aimodel');
+  if(m) m.placeholder = prov === 'openai' ? 'the exact model name from your provider' : 'gemini-helium';
+  var hint = document.getElementById('aiProviderHint');
+  if(hint){
+    hint.innerHTML = prov === 'openai'
+      ? 'Base URL: the address your provider gives for OpenAI-compatible calls, usually ending in <b>/v1</b> (OpenAI: https://api.openai.com/v1, OpenRouter: https://openrouter.ai/api/v1, Groq: https://api.groq.com/openai/v1). Model: copy the exact name from that provider\'s models page. Free tiers exist on OpenRouter and Groq; Google AI Studio is the simplest free option.'
+      : 'Google AI Studio keys are free and need no base URL. The model box takes any model your key can use.';
+  }
+}
 function saveAI(){
   DB.settings = DB.settings || {};
   var ak = document.getElementById('s-aikey'), am = document.getElementById('s-aimodel');
+  var pv = document.getElementById('s-aiprov'), bs = document.getElementById('s-aibase');
+  if(pv) DB.settings.aiProvider = pv.value === 'openai' ? 'openai' : 'google';
+  if(bs) DB.settings.aiBase = bs.value.trim();
   DB.settings.aiKey = ak ? ak.value.trim() : '';
-  DB.settings.aiModel = (am && am.value.trim()) || 'gemini-helium';
+  var dflt = (DB.settings.aiProvider === 'openai') ? '' : 'gemini-helium';
+  DB.settings.aiModel = (am && am.value.trim()) || dflt;
   save();
-  toast(DB.settings.aiKey ? 'AI key saved on this device' : 'AI key cleared');
+  aiProviderUI();
+  toast(DB.settings.aiKey ? ('AI key saved (' + (DB.settings.aiProvider === 'openai' ? 'OpenAI-compatible' : 'Google AI Studio') + ')') : 'AI key cleared');
 }
 function clearAI(){
   DB.settings = DB.settings || {};
