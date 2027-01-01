@@ -1794,12 +1794,12 @@ function asstPlanExec(actions){
   }
   return done.length > 0;
 }
-function asstRun(text, _norm, _noAI){
+function asstRun(text, _norm, _noAI, _quiet){
   var raw = String(text || '').trim(), low = raw.toLowerCase();
   if(!raw) return true;
   if(!_norm){
     var conv = asstNorm(raw);
-    if(conv && conv.toLowerCase() !== low) return asstRun(conv, true);
+    if(conv && conv.toLowerCase() !== low) return asstRun(conv, true, _noAI, _quiet);
   }
 
   if(/^(help|what can you do|commands)\b/.test(low)){ asstSay(asstHelp(), 'ai'); return true; }
@@ -2043,10 +2043,11 @@ function asstRun(text, _norm, _noAI){
       if(gen !== (ASST_MEM.gen || 0)) return;
       asstThinkEnd();
       var why = err && err.message ? err.message : '';
-      var conv = asstNorm(raw);
-      if(conv && conv.toLowerCase() !== String(raw).toLowerCase()){
-        asstSay('The AI service did not answer' + (why ? ' (' + why + ')' : '') + ', so I am doing it the offline way.', 'ai');
-        asstRun(conv, true, true);
+      /* offline first, every time: the same words run through the built-in commands */
+      var handled = false;
+      try{ handled = asstRun(raw, false, true, true); }catch(e){ handled = false; }
+      if(handled){
+        asstSay('The AI service did not answer' + (why ? ' (' + why + ')' : '') + ', so I used the offline command instead.', 'ai');
         return;
       }
       asstSay('I could not reach the AI service' + (why ? ' (' + why + ')' : '') + '. Everything still works offline - type "help" or use a plain command.', 'ai');
@@ -2054,8 +2055,8 @@ function asstRun(text, _norm, _noAI){
     return true;
   }
 
-  asstSay('I did not catch that. Type "help" to see what I can do, for example:\n- add observation blocked fire exit at Al Wasl\n- close OBS-122\n- what is overdue', 'ai');
-  return true;
+  if(!_quiet) asstSay('I did not catch that. Type "help" to see what I can do, for example:\n- add observation blocked fire exit at Al Wasl\n- close OBS-122\n- what is overdue', 'ai');
+  return false;
 }
 function aiContext(){
   try{
@@ -2074,22 +2075,52 @@ function aiContext(){
 var AI_TIMEOUT_MS = 25000;
 var AI_CB = {}, AI_SEQ = 0;
 function aiPost(url, bodyStr){
-  /* the Android app answers through a callback, so a slow or dead request can never freeze the page */
-  if(window.HSEApp && typeof window.HSEApp.httpPostAsync === 'function'){
+  /* In the Android app the request runs on a Java worker thread and the page polls for the
+     answer, so a slow or dead request can never freeze the page and a lost callback cannot
+     strand it either. The browser path uses fetch with a hard abort. */
+  var app = window.HSEApp || null;
+  if(app && typeof app.httpPostAsync === 'function'){
     return new Promise(function(resolve, reject){
       var id = 'ai' + (++AI_SEQ);
-      var timer = setTimeout(function(){
+      var t0 = Date.now(), done = false, poll = null, timer = null;
+      function clean(){
+        done = true;
+        if(poll) clearInterval(poll);
+        if(timer) clearTimeout(timer);
         delete AI_CB[id];
+        try{ if(app.httpPostForget) app.httpPostForget(id); }catch(e){}
+      }
+      function finish(raw){
+        if(done) return;
+        clean();
+        var secs = ((Date.now() - t0) / 1000).toFixed(1);
+        if(raw && String(raw).indexOf('ERROR:') === 0){
+          reject(new Error(String(raw).slice(6) + ' after ' + secs + 's'));
+          return;
+        }
+        try{ resolve(JSON.parse(raw)); }
+        catch(e){ reject(new Error('bad reply after ' + secs + 's')); }
+      }
+      function check(){
+        if(done) return;
+        var r = '';
+        try{ r = app.httpPostPoll ? app.httpPostPoll(id) : ''; }catch(e){}
+        if(r) finish(r);
+      }
+      AI_CB[id] = {finish: finish};
+      poll = setInterval(check, 500);
+      timer = setTimeout(function(){
+        if(done) return;
+        clean();
         reject(new Error('no reply from the AI service in 25 seconds'));
       }, AI_TIMEOUT_MS);
-      AI_CB[id] = {resolve:resolve, reject:reject, timer:timer};
-      try{ window.HSEApp.httpPostAsync(url, bodyStr, id); }
-      catch(e){ clearTimeout(timer); delete AI_CB[id]; reject(e); }
+      try{ app.httpPostAsync(url, bodyStr, id); }
+      catch(e){ if(!done){ clean(); reject(e); } }
     });
   }
-  if(window.HSEApp && typeof window.HSEApp.httpPost === 'function'){
+  if(app && typeof app.httpPost === 'function'){
     try{
-      var raw = window.HSEApp.httpPost(url, bodyStr);
+      var raw = app.httpPost(url, bodyStr);
       if(raw && raw.indexOf('ERROR:') === 0) return Promise.reject(new Error(raw.slice(6)));
       try{ return Promise.resolve(JSON.parse(raw)); }catch(e){ return Promise.reject(new Error('bad reply')); }
     }catch(e){ return Promise.reject(e); }
@@ -2112,13 +2143,11 @@ function aiPost(url, bodyStr){
     throw new Error(aborted ? 'no reply from the AI service in 25 seconds' : 'no internet');
   });
 }
-window.__aiPost = function(id, raw){
+window.__aiPost = function(id, payload){
   var p = AI_CB[id];
   if(!p) return;
-  clearTimeout(p.timer);
-  delete AI_CB[id];
-  if(raw && String(raw).indexOf('ERROR:') === 0) return p.reject(new Error(String(raw).slice(6)));
-  try{ p.resolve(JSON.parse(raw)); }catch(e){ p.reject(new Error('bad reply')); }
+  if(payload === undefined || payload === ''){ return; }   /* poll will collect it */
+  p.finish(payload);
 };
 function aiAnswer(text){
   var s = DB.settings || {};
