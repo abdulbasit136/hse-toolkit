@@ -50,6 +50,20 @@ Want to skip the sample data entirely? The Android app starts empty. For the bro
 
 Works on a phone or a laptop. One HTML file: keep it anywhere and it keeps working.
 
+## Report an issue
+
+Something not working? Open an issue here: https://github.com/abdulbasit136/hse-toolkit/issues/new
+
+Please include:
+
+- **The exact error line from the assistant.** When a request fails, the app shows how long it waited and the underlying error, for example "no reply from the AI service in 25 seconds" or "Software caused connection abort after 3.2s". Copy that line as it appears - it says which half failed.
+- **What you typed**, word for word, and what you expected to happen.
+- **Your phone model and Android version** (Settings → About phone), or your browser and version if you use the file on a laptop.
+- **Whether you use an AI key**, and which key format it is (AIza… or AQ.…). Never paste the key itself.
+- A screenshot if the problem is on screen.
+
+Records are not on any server, so please do not send your backup file unless you are happy to share those records publicly.
+
 ## Credits
 
 A Project Of Abdul Basit
