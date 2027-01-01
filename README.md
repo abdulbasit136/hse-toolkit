@@ -18,6 +18,19 @@ Download the APK from the [Releases page](../../releases/latest) and install it 
 
 The app starts empty — use the demo file above if you want to explore with sample data first.
 
+## Make it yours
+
+The browser demo opens with sample data so every screen has something in it. To replace it with your own company and records:
+
+1. Open the toolkit (the browser page or the app).
+2. **Settings & Data → Reset everything → Download backup & reset.** This clears the sample records, the projects and the profile on that device. A JSON backup downloads first, in case you want the samples back.
+3. **Before you reload the page**, fill in your name, job title, company and default site at the top of Settings & Data and press Save. (If you reload with nothing saved, the demo samples load again - that is what keeps the demo useful to the next person.)
+4. **Projects & sites**: add your own projects or sites, one per line. Every record can then be tagged to one, and the project switcher filters the whole app.
+5. Start entering records: **Observations → + New observation**, or just tell the assistant "add observation blocked exit at Gate 3".
+6. **Settings & Data → Export backup (JSON)** now and then, and keep that file somewhere safe. Nothing is uploaded anywhere.
+
+Want to skip the sample data entirely? The Android app starts empty. For the browser, download the app's page from this repository and open it in Chrome - the file in `index.html` is the demo, and the same toolkit with no sample data is what the app ships.
+
 ## What is inside
 
 - **Safety observations** — photos, closeout photos, due dates, overdue tracking
