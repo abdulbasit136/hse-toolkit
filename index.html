@@ -1036,7 +1036,8 @@ body.dark table.mini th{color:#b9c9dc}
   <div class="sheet-head">
     <b style="font-size:14px">Assistant</b>
     <span class="muted" id="asstMode" style="font-size:11.5px">offline</span>
-    <button class="btn sm" style="margin-left:auto" onclick="closeAsst()">Close</button>
+    <button class="btn sm" style="margin-left:auto" onclick="asstClear()" title="Clear this chat">Clear</button>
+    <button class="btn sm" onclick="closeAsst()">Close</button>
   </div>
   <div class="asst-log" id="asstLog"></div>
   <div class="chips" id="asstChips"></div>
@@ -1398,6 +1399,14 @@ function asstFind(ref){
 }
 function asstSay(text, who, acts){
   var log = document.getElementById('asstLog'); if(!log) return;
+  /* keep the last turns on this device so follow-ups like "usay close kar do" work */
+  try{
+    var t = String(text || '').trim();
+    if(t && t.length < 2000 && (who === 'me' || who === 'ai')){
+      ASST_MEM.hist.push({role: who === 'me' ? 'user' : 'model', text: t});
+      while(ASST_MEM.hist.length > 20) ASST_MEM.hist.shift();
+    }
+  }catch(e){}
   var b = document.createElement('div');
   b.className = 'bub ' + (who === 'me' ? 'me' : 'ai');
   b.textContent = text;
@@ -1470,6 +1479,7 @@ function asstSend(){
 
 /* ---------- voice input: speak the request instead of typing it ---------- */
 var ASST_VOICE = {on:false, got:'', lang:'', rec:null};
+var ASST_MEM = {hist:[], lastRef:''};
 function asstVoiceNative(){
   try{ return !!(window.HSEApp && typeof window.HSEApp.startVoice === 'function'); }catch(e){ return false; }
 }
@@ -1569,6 +1579,16 @@ function asstVoice(){
   try{ rec.start(); }
   catch(e){ ASST_VOICE.rec = null; ASST_VOICE.on = false; asstVoiceMark(''); toast('Could not start the microphone - try again'); }
 }
+function asstClear(){
+  var log = document.getElementById('asstLog');
+  if(log) log.innerHTML = '';
+  ASST_MEM.hist = [];
+  ASST_MEM.lastRef = '';
+  ASST_MEM.gen = (ASST_MEM.gen || 0) + 1;   /* late replies from the old chat are dropped */
+  ASST.pending = null;
+  asstSay('Chat cleared. History stays on this device only, and it is gone now.', 'ai');
+  ASST_MEM.hist = [];
+}
 function asstConfirm(text, fn){
   ASST.pending = fn;
   asstSay(text, 'ai', [
@@ -1639,6 +1659,10 @@ function asstNorm(raw){
   if(!t) return null;
   var ref = asstRef(t);
   var hasRef = /\b[A-Za-z]{2,4}-\d{1,4}\b/.test(t) || /\b\d{1,3}\b/.test(t);
+  if(!hasRef && ASST_MEM.lastRef && /\b(usay|usko|usse|ise|isko|isay|it|that one|same one|wo|woh|yeh|ye)\b/.test(low)){
+    ref = ASST_MEM.lastRef;
+    hasRef = true;
+  }
   var note = '';
   var mN = /(?:because|kyunke|kyon ke|kyunki|kyun ke|note|saying|kehna|kehte hue|likh do)[:\s]+(.+)$/i.exec(t);
   if(mN) note = mN[1].trim();
@@ -1666,6 +1690,11 @@ function asstNorm(raw){
   var mPr = /^(?:project|site)\s+(.+?)(?:\s+(?:par|pe|mein|me|ko|per)\b.*|\s+(?:switch|jaye|jao|karo|badlo|chalao)\b.*)?$/i.exec(t);
   if(mPr && mPr[1].trim()) return 'project ' + mPr[1].trim();
   /* the AI's older command grammar: ADD OBS <text> AT <site> */
+  var mAct = /^(.+?)\s+(?:add|likh|likho|likhna|darj|record)\s*(?:karni|karna|karne|karo|kar do|karni hai|karna hai)?\s*(?:hai|hain)?$/i.exec(t);
+  if(mAct){
+    var kAct = asstKindOf(mAct[1]);
+    if(kAct) return 'add ' + kAct.label;
+  }
   var mAi = /^add\s+(obs|inc|insp|trn|drill|risk|ppe|cert|permit|chem|act|hours)\b\s*(.*)$/i.exec(t);
   if(mAi){
     var map = {obs:'observation', inc:'incident', insp:'inspection', trn:'training', drill:'drill',
@@ -1684,6 +1713,7 @@ function asstOpRun(a){
   if(op === 'add'){
     var k = SPECS[kind] ? kind : ((asstKindOf(String(a.text || '')) || {}).k || 'obs');
     var rec = asstAdd(k, {text: a.text || a.title || '', site: a.site || '', projectId: a.project_id || ''});
+    if(rec) ASST_MEM.lastRef = rec.ref;
     return rec ? ('Added ' + rec.ref + ' (' + (SPECS[k].title || k) + ').') : ('I could not add that ' + (SPECS[k].title || k) + '.');
   }
   if(op === 'close'){
@@ -1694,6 +1724,7 @@ function asstOpRun(a){
     if(f.kind === 'obs' && !f.rec.closeDate) f.rec.closeDate = todayISO();
     if(a.note) f.rec.closeNote = a.note;
     save(); renderAll();
+    ASST_MEM.lastRef = f.rec.ref;
     return 'Closed ' + f.rec.ref + (a.note ? ' with your note' : '') + '. Undo is available.';
   }
   if(op === 'delete'){
@@ -1725,14 +1756,14 @@ function asstOpRun(a){
     save(); loadNotify();
     return DB.settings.notify.on ? 'Phone notifications back on.' : 'Phone notifications muted. The bell still works.';
   }
-  if(op === 'show' && kind){ asstRun('show ' + label, true); return ''; }
-  if(op === 'count'){ asstRun('how many ' + (kind ? label : 'observations'), true); return ''; }
-  if(op === 'find'){ asstRun('find ' + String(a.text || ''), true); return ''; }
-  if(op === 'export'){ asstRun('export ' + (kind ? label : 'observations') + ' ' + String(a.format || 'excel'), true); return ''; }
-  if(op === 'project'){ asstRun('project ' + String(a.name || a.text || ''), true); return ''; }
+  if(op === 'show' && kind){ asstRun('show ' + label, true, true); return ''; }
+  if(op === 'count'){ asstRun('how many ' + (kind ? label : 'observations'), true, true); return ''; }
+  if(op === 'find'){ asstRun('find ' + String(a.text || ''), true, true); return ''; }
+  if(op === 'export'){ asstRun('export ' + (kind ? label : 'observations') + ' ' + String(a.format || 'excel'), true, true); return ''; }
+  if(op === 'project'){ asstRun('project ' + String(a.name || a.text || ''), true, true); return ''; }
   var simple = {overdue:'what is overdue', summary:'summary', backup:'backup', print:'print', undo:'undo',
                 redo:'redo', dark:'dark', light:'light'};
-  if(simple[op]){ asstRun(simple[op], true); return ''; }
+  if(simple[op]){ asstRun(simple[op], true, true); return ''; }
   if(op === 'reset'){
     doReset();
     return 'Everything reset. Reload the page for a clean start.';
@@ -1763,7 +1794,7 @@ function asstPlanExec(actions){
   }
   return done.length > 0;
 }
-function asstRun(text, _norm){
+function asstRun(text, _norm, _noAI){
   var raw = String(text || '').trim(), low = raw.toLowerCase();
   if(!raw) return true;
   if(!_norm){
@@ -1995,9 +2026,11 @@ function asstRun(text, _norm){
 
   /* ---- the user's own AI key: real answers online, offline stays the fallback ---- */
   var key = ((DB.settings || {}).aiKey || '').trim();
-  if(key && navigator.onLine !== false){
+  if(key && !_noAI && navigator.onLine !== false){
     asstThink();
+    var gen = ASST_MEM.gen || 0;
     aiAnswer(raw).then(function(res){
+      if(gen !== (ASST_MEM.gen || 0)) return;
       asstThinkEnd();
       if(res && res.text) asstSay(res.text, 'ai');
       if(res && res.actions && res.actions.length){ asstPlanExec(res.actions); return; }
@@ -2007,8 +2040,15 @@ function asstRun(text, _norm){
       }
       if(res && !res.text && !res.command && !(res.actions && res.actions.length)) asstSay('The AI reply came back empty. Try rephrasing, or type "help".', 'ai');
     }).catch(function(err){
+      if(gen !== (ASST_MEM.gen || 0)) return;
       asstThinkEnd();
       var why = err && err.message ? err.message : '';
+      var conv = asstNorm(raw);
+      if(conv && conv.toLowerCase() !== String(raw).toLowerCase()){
+        asstSay('The AI service did not answer' + (why ? ' (' + why + ')' : '') + ', so I am doing it the offline way.', 'ai');
+        asstRun(conv, true, true);
+        return;
+      }
       asstSay('I could not reach the AI service' + (why ? ' (' + why + ')' : '') + '. Everything still works offline - type "help" or use a plain command.', 'ai');
     });
     return true;
@@ -2031,8 +2071,22 @@ function aiContext(){
       + 'Live alerts (' + A.length + '): ' + (top.length ? top.join('; ') : 'none') + '.';
   }catch(e){ return 'The app has no records yet.'; }
 }
+var AI_TIMEOUT_MS = 25000;
+var AI_CB = {}, AI_SEQ = 0;
 function aiPost(url, bodyStr){
-  /* inside the Android app the request goes through the native bridge (no CORS, works from file://) */
+  /* the Android app answers through a callback, so a slow or dead request can never freeze the page */
+  if(window.HSEApp && typeof window.HSEApp.httpPostAsync === 'function'){
+    return new Promise(function(resolve, reject){
+      var id = 'ai' + (++AI_SEQ);
+      var timer = setTimeout(function(){
+        delete AI_CB[id];
+        reject(new Error('no reply from the AI service in 25 seconds'));
+      }, AI_TIMEOUT_MS);
+      AI_CB[id] = {resolve:resolve, reject:reject, timer:timer};
+      try{ window.HSEApp.httpPostAsync(url, bodyStr, id); }
+      catch(e){ clearTimeout(timer); delete AI_CB[id]; reject(e); }
+    });
+  }
   if(window.HSEApp && typeof window.HSEApp.httpPost === 'function'){
     try{
       var raw = window.HSEApp.httpPost(url, bodyStr);
@@ -2040,12 +2094,32 @@ function aiPost(url, bodyStr){
       try{ return Promise.resolve(JSON.parse(raw)); }catch(e){ return Promise.reject(new Error('bad reply')); }
     }catch(e){ return Promise.reject(e); }
   }
-  return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: bodyStr})
-    .then(function(r){
-      if(!r.ok) throw new Error(aiErrText(r.status));
-      return r.json();
-    }, function(){ throw new Error('no internet'); });
+  var ctl = null, timer2 = null, opts = {method:'POST', headers:{'Content-Type':'application/json'}, body: bodyStr};
+  try{
+    if(window.AbortController){
+      ctl = new AbortController();
+      opts.signal = ctl.signal;
+      timer2 = setTimeout(function(){ try{ ctl.abort(); }catch(e){} }, AI_TIMEOUT_MS);
+    }
+  }catch(e){}
+  return fetch(url, opts).then(function(r){
+    if(timer2) clearTimeout(timer2);
+    if(!r.ok) throw new Error(aiErrText(r.status));
+    return r.json();
+  }, function(err){
+    if(timer2) clearTimeout(timer2);
+    var aborted = err && (err.name === 'AbortError' || /abort/i.test(String(err.message || '')));
+    throw new Error(aborted ? 'no reply from the AI service in 25 seconds' : 'no internet');
+  });
 }
+window.__aiPost = function(id, raw){
+  var p = AI_CB[id];
+  if(!p) return;
+  clearTimeout(p.timer);
+  delete AI_CB[id];
+  if(raw && String(raw).indexOf('ERROR:') === 0) return p.reject(new Error(String(raw).slice(6)));
+  try{ p.resolve(JSON.parse(raw)); }catch(e){ p.reject(new Error('bad reply')); }
+};
 function aiAnswer(text){
   var s = DB.settings || {};
   var key = (s.aiKey || '').trim();
@@ -2068,11 +2142,28 @@ function aiAnswer(text){
     + 'Never invent a ref: use only refs that appear in the data below, and if the user names a record you cannot find, say so and do not act. '
     + 'Use only the app data given below; if something is not there, say so instead of inventing it. '
     + 'Keep to HSE work and to what this app does. '
+    + 'The chat so far is included: a follow-up like "usay close kar do" or "close it" refers to the record named in the last turn. '
+    + (ASST_MEM.lastRef ? ('The record this chat is about right now is ' + ASST_MEM.lastRef + '. ') : '')
     + 'App data now: ' + aiContext();
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
-  var body = {systemInstruction:{parts:[{text:sys}]}, contents:[{role:'user', parts:[{text:text}]}],
-              generationConfig:{temperature:0.25, maxOutputTokens:400}};
-  return aiPost(url, JSON.stringify(body))
+  var turns = (ASST_MEM.hist || []).slice(-16).map(function(h){
+    return {role: h.role === 'model' ? 'model' : 'user', parts:[{text: h.text}]};
+  });
+  /* the last turn is the message being sent now, so it is not repeated from history */
+  if(turns.length && turns[turns.length - 1].role === 'user' && turns[turns.length - 1].parts[0].text === String(text).trim()) turns.pop();
+  turns.push({role:'user', parts:[{text:text}]});
+  var body = {systemInstruction:{parts:[{text:sys}]}, contents:turns,
+              generationConfig:{temperature:0.25, maxOutputTokens:500}};
+  function once(){
+    return aiPost(url, JSON.stringify(body));
+  }
+  return once().catch(function(err){
+    var msg = String((err && err.message) || '');
+    var transient = /internet|abort|connection|reset|timeout|25 seconds|bad reply|not responding|HTTP 5\d\d/i.test(msg);
+    if(!transient) throw err;
+    /* one quiet retry on a fresh connection, then give up and let the app fall back */
+    return new Promise(function(res){ setTimeout(res, 500); }).then(once);
+  })
     .then(function(j){
       var parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
       var out = parts ? parts.map(function(p){ return p.text || ''; }).join('').trim() : '';
